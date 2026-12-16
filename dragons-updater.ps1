@@ -1,70 +1,232 @@
-# Dragons Pack updater. Runs before Minecraft starts (Prism pre-launch command).
+# Dragons Pack updater. Runs before Minecraft starts (Prism pre-launch command), or with -Install from the installer.
 # Adds or updates only the mods the server needs. Never touches settings, configs, worlds or mods you added yourself.
 # Optional client-side mods you removed are only listed, never re-added.
-param([string]$McDir)
+param([string]$McDir, [switch]$Install)
 $ErrorActionPreference = 'Stop'
-$UpdaterVersion = 1
 $Base = 'https://raw.githubusercontent.com/Slxm78987978/dragons-pack/main'
-if (-not $McDir) { $McDir = Join-Path $PSScriptRoot 'minecraft' }
-$mods = Join-Path $McDir 'mods'
-$stateFile = Join-Path $McDir 'dragons-updater-state.json'
-$logFile = Join-Path $McDir 'dragons-updater.log'
-function Log($m) { "$(Get-Date -f 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $logFile }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$wc = New-Object Net.WebClient
-$wc.Headers.Add('User-Agent', 'dragons-pack-updater')
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
-try { $man = $wc.DownloadString("$Base/manifest.json") | ConvertFrom-Json }
-catch { Log "no manifest ($($_.Exception.Message)); starting the game as is"; exit 0 }
-
-function Sha1($p) { (Get-FileHash $p -Algorithm SHA1).Hash.ToLower() }
-$local = @{}
-if (Test-Path $mods) {
-    Get-ChildItem $mods -File | Where-Object { $_.Name -match '\.jar(\.disabled)?$' } | ForEach-Object { $local[(Sha1 $_.FullName)] = $_ }
-} else { New-Item -ItemType Directory $mods | Out-Null }
-
-$added = @(); $removed = @(); $failed = @(); $disabled = @(); $optMissing = @()
-$want = @{}; foreach ($m in $man.mods) { $want[$m.sha1] = $m }
-
-# 1. Old versions of pack mods (files this pack shipped before) are removed.
-foreach ($h in @($local.Keys)) {
-    if ($man.old -contains $h -and -not $want.ContainsKey($h)) {
-        try { Remove-Item $local[$h].FullName -Force; $removed += $local[$h].Name; $local.Remove($h) } catch { $failed += "remove $($local[$h].Name)" }
-    }
+# ---------------------------------------------------------------- window
+$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dragons Pack" Width="560" Height="430" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        WindowStyle="None" AllowsTransparency="False" Background="#1B1B1B" Topmost="True" FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style x:Key="Btn" TargetType="Button">
+      <Setter Property="Foreground" Value="White"/><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Height" Value="40"/><Setter Property="MinWidth" Value="150"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="o" Background="#000000" Padding="2">
+            <Border x:Name="f" Background="#6B6B6B" BorderThickness="2,2,2,3" BorderBrush="#A8A8A8">
+              <Border BorderThickness="0,0,0,3" BorderBrush="#4A4A4A">
+                <TextBlock Text="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18,0">
+                  <TextBlock.Effect><DropShadowEffect ShadowDepth="2" Direction="-45" BlurRadius="0" Color="#3A3A3A" Opacity="1"/></TextBlock.Effect>
+                </TextBlock>
+              </Border>
+            </Border>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="f" Property="Background" Value="#7E8FC9"/><Setter TargetName="f" Property="BorderBrush" Value="#C4CEF0"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="f" Property="Background" Value="#3A3A3A"/><Setter TargetName="f" Property="BorderBrush" Value="#505050"/><Setter Property="Foreground" Value="#8A8A8A"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Border BorderBrush="#000000" BorderThickness="3">
+   <Border BorderBrush="#3C3C3C" BorderThickness="2">
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="86"/><RowDefinition Height="*"/><RowDefinition Height="70"/></Grid.RowDefinitions>
+      <!-- header: dirt-and-grass style band, drawn as plain blocks -->
+      <Grid x:Name="Head" Grid.Row="0">
+        <Grid.Background>
+          <DrawingBrush TileMode="Tile" Viewport="0,0,32,32" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing><DrawingGroup>
+              <GeometryDrawing Brush="#5B3F2A" Geometry="M0,0 H32 V32 H0Z"/>
+              <GeometryDrawing Brush="#6E4E35" Geometry="M0,0 H8 V8 H0Z M16,8 H24 V16 H16Z M8,20 H16 V28 H8Z M24,24 H32 V32 H24Z"/>
+              <GeometryDrawing Brush="#4A3221" Geometry="M24,0 H32 V8 H24Z M8,8 H16 V16 H8Z M0,24 H8 V32 H0Z M20,16 H28 V20 H20Z"/>
+            </DrawingGroup></DrawingBrush.Drawing>
+          </DrawingBrush>
+        </Grid.Background>
+        <Rectangle Height="14" VerticalAlignment="Top" Fill="#4E8A2E"/>
+        <Rectangle Height="4" VerticalAlignment="Top" Margin="0,14,0,0" Fill="#3B6B22"/>
+        <Rectangle Fill="#000000" Opacity="0.35"/>
+        <StackPanel VerticalAlignment="Center" Margin="22,10,0,0">
+          <TextBlock x:Name="Title" Text="DRAGONS PACK" Foreground="White" FontSize="30" FontWeight="Black" FontFamily="Segoe UI Black">
+            <TextBlock.Effect><DropShadowEffect ShadowDepth="3" Direction="-45" BlurRadius="0" Color="#000000" Opacity="0.9"/></TextBlock.Effect>
+          </TextBlock>
+          <TextBlock x:Name="Sub" Text="Checking for updates" Foreground="#FFE066" FontSize="14" FontWeight="Bold">
+            <TextBlock.Effect><DropShadowEffect ShadowDepth="2" Direction="-45" BlurRadius="0" Color="#000000" Opacity="0.9"/></TextBlock.Effect>
+          </TextBlock>
+        </StackPanel>
+        <Button x:Name="X" Content="X" Width="34" Height="30" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0"
+                Background="Transparent" Foreground="White" BorderThickness="0" FontWeight="Bold" Cursor="Hand"/>
+      </Grid>
+      <!-- body -->
+      <Grid Grid.Row="1" Margin="22,16,22,0">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <TextBlock x:Name="Status" Grid.Row="0" Text="Connecting..." Foreground="#E0E0E0" FontSize="14" TextTrimming="CharacterEllipsis"/>
+        <Border Grid.Row="1" Margin="0,8,0,10" Height="22" Background="#000000" Padding="2">
+          <Grid x:Name="Track" Background="#2A2A2A">
+            <Border x:Name="Fill" HorizontalAlignment="Left" Width="0" Background="#3C8527" BorderThickness="0,3,0,3" BorderBrush="#5DBB3B"/>
+            <TextBlock x:Name="Pct" Text="" Foreground="White" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <TextBlock.Effect><DropShadowEffect ShadowDepth="1" BlurRadius="0" Color="#000000"/></TextBlock.Effect>
+            </TextBlock>
+          </Grid>
+        </Border>
+        <Border Grid.Row="2" Background="#111111" BorderBrush="#000000" BorderThickness="2">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,6">
+            <TextBlock x:Name="Log" Foreground="#BDBDBD" FontSize="13" FontFamily="Consolas" TextWrapping="Wrap"/>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+      <!-- footer -->
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,22,0">
+        <TextBlock x:Name="Auto" Foreground="#8A8A8A" FontSize="12" VerticalAlignment="Center" Margin="0,0,14,0"/>
+        <Button x:Name="Go" Style="{StaticResource Btn}" Content="PLEASE WAIT" IsEnabled="False"/>
+      </StackPanel>
+    </Grid>
+   </Border>
+  </Border>
+</Window>
+'@
+$win = [Windows.Markup.XamlReader]::Parse($xaml)
+$ui = @{}; foreach ($n in 'Head','Title','Sub','X','Status','Track','Fill','Pct','Log','Auto','Go') { $ui[$n] = $win.FindName($n) }
+$script:closed = $false; $script:cancel = $false
+$win.Add_Closed({ $script:closed = $true })
+$ui.Head.Add_MouseLeftButtonDown({ try { $win.DragMove() } catch { } })
+$ui.X.Add_Click({ $script:cancel = $true; $win.Close() })
+$ui.Go.Add_Click({ $win.Close() })
+$shown = $false
+function Pump { $f = New-Object Windows.Threading.DispatcherFrame
+    [Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, [Windows.Threading.DispatcherOperationCallback]{ param($x) $x.Continue = $false; $null }, $f) | Out-Null
+    [Windows.Threading.Dispatcher]::PushFrame($f) }
+function Show-Win { if (-not $script:shown) { $win.Show(); $script:shown = $true }; Pump }
+function Say($s) { $ui.Status.Text = $s; if ($script:shown) { Pump } }
+function Add-Line($s, $color) {
+    $r = New-Object Windows.Documents.Run ($s + "`n")
+    if ($color) { $r.Foreground = (New-Object Windows.Media.BrushConverter).ConvertFromString($color) }
+    $ui.Log.Inlines.Add($r); if ($script:shown) { Pump } }
+function Bar($frac, $text) { $w = [Math]::Max(0, [Math]::Min(1, $frac)) * ($ui.Track.ActualWidth); if ($w -lt 0) { $w = 0 }; $ui.Fill.Width = $w; $ui.Pct.Text = $text; if ($script:shown) { Pump } }
+function Finish($button, $autoSec) {
+    $ui.Go.Content = $button; $ui.Go.IsEnabled = $true
+    $end = if ($autoSec) { (Get-Date).AddSeconds($autoSec) } else { $null }
+    while (-not $script:closed) {
+        if ($end) { $left = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds); if ($left -le 0) { $win.Close(); break }; $ui.Auto.Text = "Continuing in $left s" }
+        Pump; Start-Sleep -Milliseconds 40 }
 }
-# 2. Needed mods are downloaded if missing; optional ones are only listed.
-foreach ($m in $man.mods) {
-    if ($local.ContainsKey($m.sha1)) {
-        if ($local[$m.sha1].Name -like '*.disabled' -and $m.required) { $disabled += $m.name }
-        continue
-    }
-    if (-not $m.required) { $optMissing += $m.name; continue }
-    $dest = Join-Path $mods $m.file
-    $tmp = "$dest.download"
+function Fail-Win($title, $msg) { $ui.Sub.Text = $title; $ui.Status.Text = $msg; $ui.Fill.Background = '#A83232'; Show-Win; Bar 1 ''; Finish 'CLOSE' 0 }
+
+# ---------------------------------------------------------------- download with progress
+function Get-File($url, $dest, $name, $size, [ref]$doneBytes, $totalBytes) {
+    $req = [Net.WebRequest]::Create($url); if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'dragons-pack-updater'; $req.AllowAutoRedirect = $true }; $req.Timeout = 30000
+    $resp = $req.GetResponse(); $in = $resp.GetResponseStream(); $out = [IO.File]::Create($dest)
     try {
-        $wc.DownloadFile($m.url, $tmp)
-        if ((Sha1 $tmp) -ne $m.sha1) { Remove-Item $tmp -Force; throw 'file check failed' }
-        if (Test-Path $dest) { Remove-Item $dest -Force }
-        Move-Item $tmp $dest
-        $added += $m.name
-    } catch { $failed += "$($m.name) ($($_.Exception.Message))"; if (Test-Path $tmp) { Remove-Item $tmp -Force } }
+        $buf = New-Object byte[] 65536; $last = [DateTime]::MinValue
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            if ($script:cancel) { throw 'cancelled' }
+            $out.Write($buf, 0, $n); $doneBytes.Value += $n
+            if (((Get-Date) - $last).TotalMilliseconds -gt 80) {
+                $last = Get-Date
+                Bar ($doneBytes.Value / [Math]::Max(1, $totalBytes)) ('{0:N1} / {1:N1} MB' -f ($doneBytes.Value / 1MB), ($totalBytes / 1MB))
+            }
+        }
+    } finally { $out.Close(); $in.Close(); $resp.Close() }
 }
-Log "added: $($added -join ', ') | removed: $($removed -join ', ') | failed: $($failed -join ', ') | optional missing: $($optMissing -join ', ')"
+function Sha1($p) { (Get-FileHash $p -Algorithm SHA1).Hash.ToLower() }
 
-# Show a window only when something changed or the optional list is new.
-$state = @{ optional = '' }
-if (Test-Path $stateFile) { try { $state = Get-Content $stateFile -Raw | ConvertFrom-Json } catch { } }
-$optKey = ($optMissing | Sort-Object) -join ';'
-$newOpt = $optKey -ne $state.optional
-@{ optional = $optKey } | ConvertTo-Json | Set-Content $stateFile
-if ($added.Count -or $removed.Count -or $failed.Count -or $disabled.Count -or ($newOpt -and $optMissing.Count)) {
-    $t = @("Dragons Pack update ($($man.version))", '')
-    if ($added.Count) { $t += 'Downloaded:'; $t += $added | ForEach-Object { "  + $_" }; $t += '' }
-    if ($removed.Count) { $t += 'Removed old versions:'; $t += $removed | ForEach-Object { "  - $_" }; $t += '' }
-    if ($failed.Count) { $t += 'COULD NOT GET (you may not be able to join):'; $t += $failed | ForEach-Object { "  ! $_" }; $t += '' }
-    if ($disabled.Count) { $t += 'Needed but turned off in Prism (turn them back on to join):'; $t += $disabled | ForEach-Object { "  * $_" }; $t += '' }
-    if ($optMissing.Count) { $t += 'Optional mods you do not have (not needed to join, not re-added):'; $t += $optMissing | ForEach-Object { "  o $_" } }
-    Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show(($t -join "`r`n"), 'Dragons Pack updater') | Out-Null
+# ---------------------------------------------------------------- update one instance
+function Update-Instance($McDir, [bool]$alwaysShow) {
+    $mods = Join-Path $McDir 'mods'
+    $stateFile = Join-Path $McDir 'dragons-updater-state.json'
+    $logFile = Join-Path $McDir 'dragons-updater.log'
+    if ($alwaysShow) { Show-Win }
+    Say 'Checking for updates...'
+    $wc = New-Object Net.WebClient; $wc.Headers.Add('User-Agent', 'dragons-pack-updater')
+    try { $man = $wc.DownloadString("$Base/manifest.json") | ConvertFrom-Json }
+    catch { "$(Get-Date -f s) no manifest: $($_.Exception.Message)" | Add-Content $logFile; if ($alwaysShow) { Add-Line "Could not reach the update server. Check your internet." '#FF6B6B' }; return }
+    if (-not (Test-Path $mods)) { New-Item -ItemType Directory $mods | Out-Null }
+    Say 'Checking your mods...'
+    $local = @{}
+    Get-ChildItem $mods -File | Where-Object { $_.Name -match '\.jar(\.disabled)?$' } | ForEach-Object { $local[(Sha1 $_.FullName)] = $_ }
+    $want = @{}; foreach ($m in $man.mods) { $want[$m.sha1] = $m }
+    $old = @($local.Keys | Where-Object { $man.old -contains $_ -and -not $want.ContainsKey($_) })
+    $get = @($man.mods | Where-Object { $_.required -and -not $local.ContainsKey($_.sha1) })
+    $disabled = @($man.mods | Where-Object { $_.required -and $local.ContainsKey($_.sha1) -and $local[$_.sha1].Name -like '*.disabled' } | ForEach-Object { $_.name })
+    $optMissing = @($man.mods | Where-Object { -not $_.required -and -not $local.ContainsKey($_.sha1) } | ForEach-Object { $_.name })
+    $state = $null; if (Test-Path $stateFile) { try { $state = Get-Content $stateFile -Raw | ConvertFrom-Json } catch { } }
+    $optKey = ($optMissing | Sort-Object) -join ';'
+    $newOpt = (-not $state) -or ($optKey -ne $state.optional)
+    $needWin = $alwaysShow -or $old.Count -or $get.Count -or $disabled.Count -or ($newOpt -and $optMissing.Count)
+    if (-not $needWin) { "$(Get-Date -f s) up to date" | Add-Content $logFile; return }
+    Show-Win
+    $ui.Sub.Text = "Pack version $($man.version)"
+    $added = @(); $failed = @()
+    foreach ($h in $old) {
+        try { Remove-Item $local[$h].FullName -Force; Add-Line "-  removed old $($local[$h].Name)" '#9E9E9E' } catch { $failed += $local[$h].Name; Add-Line "!  could not remove $($local[$h].Name)" '#FF6B6B' }
+    }
+    $total = [long](($get | Measure-Object size -Sum).Sum); $done = [long]0; $i = 0
+    foreach ($m in $get) {
+        $i++; Say "Downloading $i of $($get.Count): $($m.name)"
+        $dest = Join-Path $mods $m.file; $tmp = "$dest.download"
+        try {
+            Get-File $m.url $tmp $m.name $m.size ([ref]$done) $total
+            if ((Sha1 $tmp) -ne $m.sha1) { throw 'file check failed' }
+            if (Test-Path $dest) { Remove-Item $dest -Force }
+            Move-Item $tmp $dest; $added += $m.name; Add-Line "+  $($m.name)" '#7CD65A'
+        } catch {
+            if (Test-Path $tmp) { Remove-Item $tmp -Force }
+            if ($script:cancel) { return }
+            $failed += $m.name; Add-Line "!  $($m.name): $($_.Exception.Message)" '#FF6B6B'
+        }
+    }
+    Bar 1 $(if ($get.Count) { 'Done' } else { 'Up to date' })
+    foreach ($d in $disabled) { Add-Line "*  $d is needed but turned off in Prism. Turn it back on to join." '#FFB347' }
+    if ($optMissing.Count -and $newOpt) {
+        Add-Line ''
+        Add-Line 'Optional mods you do not have (not needed to join, never re-added):' '#8FB8FF'
+        foreach ($o in $optMissing) { Add-Line "o  $o" '#8FB8FF' }
+    }
+    @{ optional = $optKey } | ConvertTo-Json | Set-Content $stateFile
+    "$(Get-Date -f s) added: $($added -join ', ') | failed: $($failed -join ', ') | optional missing: $($optMissing -join ', ')" | Add-Content $logFile
+    if ($failed.Count) { Say "Some files could not be downloaded. You may not be able to join." ; $ui.Fill.Background = '#A83232' }
+    elseif ($get.Count -or $old.Count) { Say "Updated $($get.Count) mod(s). You're ready to play." }
+    else { Say "Everything is up to date." }
 }
+
+# ---------------------------------------------------------------- install mode
+if ($Install) {
+    $ui.Sub.Text = 'Installing the updater'
+    if (Get-Process prismlauncher -ErrorAction SilentlyContinue) { Fail-Win 'Prism Launcher is open' 'Close Prism Launcher, then run the installer again.'; exit 0 }
+    $roots = @("$env:APPDATA\PrismLauncher\instances", "$env:LOCALAPPDATA\PrismLauncher\instances", "$env:USERPROFILE\scoop\persist\prismlauncher\instances") | Where-Object { Test-Path $_ }
+    $inst = @(foreach ($r in $roots) { Get-ChildItem $r -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'minecraft\mods\sethfixes-*.jar') } })
+    if (-not $inst.Count) { Fail-Win 'Dragons Pack not found' 'Import the Dragons Pack zip into Prism first, then run this again.'; exit 0 }
+    Show-Win
+    $cmd = 'PreLaunchCommand="powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$INST_DIR/dragons-updater.ps1\" \"$INST_MC_DIR\""'
+    $me = (Resolve-Path $PSCommandPath).Path
+    foreach ($i in $inst) {
+        $dst = Join-Path $i.FullName 'dragons-updater.ps1'
+        if (-not ((Test-Path $dst) -and ((Resolve-Path $dst).Path -eq $me))) { Copy-Item $me $dst -Force }
+        $cfg = Join-Path $i.FullName 'instance.cfg'
+        $lines = @(Get-Content $cfg | Where-Object { $_ -notmatch '^(PreLaunchCommand|OverrideCommands)=' })
+        $at = [Array]::IndexOf($lines, '[General]')
+        $new = @('OverrideCommands=true', $cmd)
+        if ($at -ge 0) { $lines = $lines[0..$at] + $new + $(if ($at + 1 -lt $lines.Count) { $lines[($at + 1)..($lines.Count - 1)] } else { @() }) } else { $lines = @('[General]') + $new + $lines }
+        Set-Content $cfg $lines -Encoding UTF8
+        Add-Line "Installed in Prism instance: $($i.Name)" '#FFE066'
+        Update-Instance (Join-Path $i.FullName 'minecraft') $true
+        if ($script:closed) { exit 0 }
+    }
+    Add-Line ''
+    Add-Line 'From now on this checks for pack updates every time you press Play.' '#E0E0E0'
+    Finish 'DONE' 0
+    exit 0
+}
+
+# ---------------------------------------------------------------- pre-launch mode
+if (-not $McDir) { $McDir = Join-Path $PSScriptRoot 'minecraft' }
+try { Update-Instance $McDir $false } catch { "$(Get-Date -f s) error: $($_.Exception.Message)" | Add-Content (Join-Path $McDir 'dragons-updater.log') }
+if ($script:shown -and -not $script:closed) { Finish 'PLAY' 8 }
 exit 0
