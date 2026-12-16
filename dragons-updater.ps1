@@ -1,7 +1,7 @@
 # Dragons Pack updater. Runs before Minecraft starts (Prism pre-launch command), or with -Install from the installer.
 # Adds or updates only the mods the server needs. Never touches settings, configs, worlds or mods you added yourself.
 # Optional client-side mods you removed are only listed, never re-added.
-param([string]$McDir, [switch]$Install)
+param([string]$McDir, [switch]$Install, [switch]$Manage)
 $ErrorActionPreference = 'Stop'
 $Base = 'https://raw.githubusercontent.com/Slxm78987978/dragons-pack/main'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -10,7 +10,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 # ---------------------------------------------------------------- window
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Dragons Pack" Width="560" Height="430" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
+        Title="Dragons Pack" Width="880" Height="640" WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
         WindowStyle="None" AllowsTransparency="False" Background="#1B1B1B" Topmost="True" FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="Btn" TargetType="Button">
@@ -38,7 +38,7 @@ $xaml = @'
   <Border BorderBrush="#000000" BorderThickness="3">
    <Border BorderBrush="#3C3C3C" BorderThickness="2">
     <Grid>
-      <Grid.RowDefinitions><RowDefinition Height="86"/><RowDefinition Height="*"/><RowDefinition Height="70"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="86"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="70"/></Grid.RowDefinitions>
       <!-- header: dirt-and-grass style band, drawn as plain blocks -->
       <Grid x:Name="Head" Grid.Row="0">
         <Grid.Background>
@@ -64,8 +64,15 @@ $xaml = @'
         <Button x:Name="X" Content="X" Width="34" Height="30" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0"
                 Background="Transparent" Foreground="White" BorderThickness="0" FontWeight="Bold" Cursor="Hand"/>
       </Grid>
+      <!-- what this does -->
+      <Border Grid.Row="1" Background="#242424" BorderBrush="#000000" BorderThickness="0,0,0,2" Padding="22,10">
+        <TextBlock x:Name="Intro" Foreground="#CFCFCF" FontSize="13" TextWrapping="Wrap"
+          Text="This updater runs every time you press Play. It downloads only the mods the server needs that you are missing or have an old version of, and removes old pack versions. It never changes your settings, worlds or mods you added yourself. On the right you can turn client-side mods on or off: they only change your own game, so you can still join without them."/>
+      </Border>
       <!-- body -->
-      <Grid Grid.Row="1" Margin="22,16,22,0">
+      <Grid Grid.Row="2" Margin="22,14,22,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="370"/></Grid.ColumnDefinitions>
+        <Grid Grid.Column="0">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <TextBlock x:Name="Status" Grid.Row="0" Text="Connecting..." Foreground="#E0E0E0" FontSize="14" TextTrimming="CharacterEllipsis"/>
         <Border Grid.Row="1" Margin="0,8,0,10" Height="22" Background="#000000" Padding="2">
@@ -81,9 +88,21 @@ $xaml = @'
             <TextBlock x:Name="Log" Foreground="#BDBDBD" FontSize="13" FontFamily="Consolas" TextWrapping="Wrap"/>
           </ScrollViewer>
         </Border>
+        </Grid>
+        <Grid Grid.Column="2">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <TextBlock Grid.Row="0" Text="CLIENT-SIDE MODS" Foreground="White" FontSize="15" FontWeight="Black">
+            <TextBlock.Effect><DropShadowEffect ShadowDepth="2" Direction="-45" BlurRadius="0" Color="#000000"/></TextBlock.Effect>
+          </TextBlock>
+          <TextBlock Grid.Row="1" Margin="0,2,0,8" Foreground="#9A9A9A" FontSize="12" TextWrapping="Wrap"
+            Text="Green arrow = on (click to turn off). Red X = off (click to turn on). Changes apply next time the game starts."/>
+          <Border Grid.Row="2" Background="#111111" BorderBrush="#000000" BorderThickness="2">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ModList" Margin="4"/></ScrollViewer>
+          </Border>
+        </Grid>
       </Grid>
       <!-- footer -->
-      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,22,0">
+      <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,22,0">
         <TextBlock x:Name="Auto" Foreground="#8A8A8A" FontSize="12" VerticalAlignment="Center" Margin="0,0,14,0"/>
         <Button x:Name="Go" Style="{StaticResource Btn}" Content="PLEASE WAIT" IsEnabled="False"/>
       </StackPanel>
@@ -93,8 +112,8 @@ $xaml = @'
 </Window>
 '@
 $win = [Windows.Markup.XamlReader]::Parse($xaml)
-$ui = @{}; foreach ($n in 'Head','Title','Sub','X','Status','Track','Fill','Pct','Log','Auto','Go') { $ui[$n] = $win.FindName($n) }
-$script:closed = $false; $script:cancel = $false
+$ui = @{}; foreach ($n in 'Head','Title','Sub','X','Status','Track','Fill','Pct','Log','Auto','Go','ModList','Intro') { $ui[$n] = $win.FindName($n) }
+$script:closed = $false; $script:cancel = $false; $script:touched = $false
 $win.Add_Closed({ $script:closed = $true })
 $ui.Head.Add_MouseLeftButtonDown({ try { $win.DragMove() } catch { } })
 $ui.X.Add_Click({ $script:cancel = $true; $win.Close() })
@@ -114,6 +133,7 @@ function Finish($button, $autoSec) {
     $ui.Go.Content = $button; $ui.Go.IsEnabled = $true
     $end = if ($autoSec) { (Get-Date).AddSeconds($autoSec) } else { $null }
     while (-not $script:closed) {
+        if ($end -and $script:touched) { $end = $null; $ui.Auto.Text = '' }
         if ($end) { $left = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds); if ($left -le 0) { $win.Close(); break }; $ui.Auto.Text = "Continuing in $left s" }
         Pump; Start-Sleep -Milliseconds 40 }
 }
@@ -137,6 +157,94 @@ function Get-File($url, $dest, $name, $size, [ref]$doneBytes, $totalBytes) {
 }
 function Sha1($p) { (Get-FileHash $p -Algorithm SHA1).Hash.ToLower() }
 
+
+# ---------------------------------------------------------------- client-side mod switches
+# What each optional mod does, and which other optional mods it needs.
+$Info = [ordered]@{
+    'DistantHorizons'                  = @('Distant Horizons', 'Shows terrain far past your render distance.', @())
+    'Essential'                        = @('Essential', 'Friends list, screenshots and cosmetics menu.', @())
+    'ImmediatelyFast'                  = @('ImmediatelyFast', 'Faster drawing of the HUD and text (more FPS).', @())
+    'InventoryProfilesNext'            = @('Inventory Profiles Next', 'Sort buttons and auto-refill for your inventory.', @('libIPN'))
+    'libIPN'                           = @('libIPN', 'Library that Inventory Profiles Next needs.', @())
+    'ShoulderSurfing'                  = @('Shoulder Surfing', 'Over-the-shoulder third-person camera.', @())
+    'embeddium'                        = @('Embeddium', 'Big FPS boost. Shaders (Oculus) need it.', @())
+    'oculus'                           = @('Oculus', 'Shader support.', @('embeddium'))
+    'entity_texture_features'          = @('Entity Texture Features', 'Better mob textures (glowing eyes, variants).', @())
+    'entity_model_features'            = @('Entity Model Features', 'Custom mob models from resource packs.', @('entity_texture_features'))
+    'emf_compat_core'                  = @('EMF Compat Core', 'Lets the model mods work together.', @('entity_model_features'))
+    'emf_compat_not_enough_animations' = @('EMF + Animations Compat', 'Lets the model and animation mods work together.', @('emf_compat_core', 'notenoughanimations'))
+    'entityculling'                    = @('Entity Culling', 'Skips drawing mobs you cannot see (more FPS).', @())
+    'keyhints'                         = @('Key Hints', 'On-screen hints for the pack''s keys.', @())
+    'notenoughanimations'              = @('Not Enough Animations', 'Extra first and third-person animations.', @())
+    'spatial-gui'                      = @('Spatial GUI', '3D look for inventory screens.', @())
+    'waveycapes'                       = @('Wavey Capes', 'Capes that move in the wind.', @())
+}
+function Key-Of($m) { foreach ($k in $Info.Keys) { if ($m.file -like "$k*") { return $k } }; return $null }
+function Find-Local($m) {
+    $on = Join-Path $script:modsDir $m.file; $off = "$on.disabled"
+    if (Test-Path $on) { return @{ state = 'on'; path = $on } }
+    if (Test-Path $off) { return @{ state = 'off'; path = $off } }
+    $h = $script:localByHash[$m.sha1]
+    if ($h -and (Test-Path $h.FullName)) { return @{ state = $(if ($h.Name -like '*.disabled') { 'off' } else { 'on' }); path = $h.FullName } }
+    return @{ state = 'missing'; path = $null }
+}
+function Set-Mod($m, [bool]$on) {
+    $l = Find-Local $m
+    if ($on -and $l.state -eq 'off') { Rename-Item $l.path ([IO.Path]::GetFileName($l.path) -replace '\.disabled$', '') }
+    elseif ($on -and $l.state -eq 'missing') {
+        $dest = Join-Path $script:modsDir $m.file; $tmp = "$dest.download"; $d = [long]0
+        Say "Downloading $($m.name)..."
+        Get-File $m.url $tmp $m.name $m.size ([ref]$d) ([long]$m.size)
+        if ((Sha1 $tmp) -ne $m.sha1) { Remove-Item $tmp -Force; throw 'file check failed' }
+        Move-Item $tmp $dest; Say "Downloaded $($m.name)."
+    }
+    elseif (-not $on -and $l.state -eq 'on') { Rename-Item $l.path ([IO.Path]::GetFileName($l.path) + '.disabled') }
+}
+$IconOn  = 'M9,1 L17,10 H12 V17 H6 V10 H1 Z'
+$IconOff = 'M3,1 L9,7 L15,1 L17,3 L11,9 L17,15 L15,17 L9,11 L3,17 L1,15 L7,9 L1,3 Z'
+function Build-ModList {
+    $ui.ModList.Children.Clear()
+    $opt = @($script:man.mods | Where-Object { -not $_.required })
+    foreach ($m in $opt) {
+        $k = Key-Of $m; $title = $m.name; $desc = ''
+        if ($k) { $title = $Info[$k][0]; $desc = $Info[$k][1] }
+        $l = Find-Local $m
+        $row = New-Object Windows.Controls.Border; $row.Background = '#1E1E1E'; $row.BorderBrush = '#000000'; $row.BorderThickness = '0,0,0,1'; $row.Padding = '8,6'
+        $g = New-Object Windows.Controls.Grid
+        $c1 = New-Object Windows.Controls.ColumnDefinition; $c2 = New-Object Windows.Controls.ColumnDefinition; $c2.Width = 'Auto'
+        $g.ColumnDefinitions.Add($c1); $g.ColumnDefinitions.Add($c2)
+        $sp = New-Object Windows.Controls.StackPanel
+        $t = New-Object Windows.Controls.TextBlock; $t.Text = $title; $t.Foreground = $(if ($l.state -eq 'on') { '#FFFFFF' } else { '#8A8A8A' }); $t.FontWeight = 'Bold'; $t.FontSize = 13
+        $d = New-Object Windows.Controls.TextBlock; $d.Text = $(if ($l.state -eq 'missing') { "$desc (not installed - turning it on downloads it)" } else { $desc }); $d.Foreground = '#9A9A9A'; $d.FontSize = 11; $d.TextWrapping = 'Wrap'
+        $sp.Children.Add($t) | Out-Null; $sp.Children.Add($d) | Out-Null
+        $b = New-Object Windows.Controls.Button; $b.Width = 40; $b.Height = 34; $b.Cursor = 'Hand'; $b.Margin = '8,0,0,0'
+        $b.Background = $(if ($l.state -eq 'on') { '#1F3A14' } else { '#3A1414' }); $b.BorderBrush = '#000000'; $b.BorderThickness = 2
+        $b.ToolTip = $(if ($l.state -eq 'on') { 'On - click to turn off' } else { 'Off - click to turn on' })
+        $path = New-Object Windows.Shapes.Path
+        $path.Data = [Windows.Media.Geometry]::Parse($(if ($l.state -eq 'on') { $IconOn } else { $IconOff }))
+        $path.Fill = $(if ($l.state -eq 'on') { '#5DD039' } else { '#E04040' }); $path.Stroke = '#000000'; $path.StrokeThickness = 1
+        $b.Content = $path; $b.Tag = $m
+        $b.Add_Click({
+            param($sender, $e)
+            $script:touched = $true
+            $mm = $sender.Tag; $k2 = Key-Of $mm; $turnOn = (Find-Local $mm).state -ne 'on'
+            try {
+                $todo = @($mm)
+                if ($turnOn -and $k2) { foreach ($dep in $Info[$k2][2]) { $todo += @($script:man.mods | Where-Object { -not $_.required -and (Key-Of $_) -eq $dep }) } }
+                if (-not $turnOn -and $k2) { foreach ($o in $script:man.mods) { $ko = Key-Of $o; if ($ko -and ($Info[$ko][2] -contains $k2) -and -not $o.required) { $todo += $o } } }
+                foreach ($x in $todo) { Set-Mod $x $turnOn }
+                $names = ($todo | ForEach-Object { $kk = Key-Of $_; if ($kk) { $Info[$kk][0] } else { $_.name } }) -join ', '
+                Say $(if ($turnOn) { "Turned on: $names" } else { "Turned off: $names" })
+            } catch { Say "Could not change $($mm.name): $($_.Exception.Message). Close Minecraft first." }
+            Build-ModList
+        })
+        [Windows.Controls.Grid]::SetColumn($b, 1)
+        $g.Children.Add($sp) | Out-Null; $g.Children.Add($b) | Out-Null
+        $row.Child = $g
+        $ui.ModList.Children.Add($row) | Out-Null
+    }
+}
+
 # ---------------------------------------------------------------- update one instance
 function Update-Instance($McDir, [bool]$alwaysShow) {
     $mods = Join-Path $McDir 'mods'
@@ -151,6 +259,7 @@ function Update-Instance($McDir, [bool]$alwaysShow) {
     Say 'Checking your mods...'
     $local = @{}
     Get-ChildItem $mods -File | Where-Object { $_.Name -match '\.jar(\.disabled)?$' } | ForEach-Object { $local[(Sha1 $_.FullName)] = $_ }
+    $script:man = $man; $script:modsDir = $mods; $script:localByHash = $local
     $want = @{}; foreach ($m in $man.mods) { $want[$m.sha1] = $m }
     $old = @($local.Keys | Where-Object { $man.old -contains $_ -and -not $want.ContainsKey($_) })
     $get = @($man.mods | Where-Object { $_.required -and -not $local.ContainsKey($_.sha1) })
@@ -184,11 +293,8 @@ function Update-Instance($McDir, [bool]$alwaysShow) {
     }
     Bar 1 $(if ($get.Count) { 'Done' } else { 'Up to date' })
     foreach ($d in $disabled) { Add-Line "*  $d is needed but turned off in Prism. Turn it back on to join." '#FFB347' }
-    if ($optMissing.Count -and $newOpt) {
-        Add-Line ''
-        Add-Line 'Optional mods you do not have (not needed to join, never re-added):' '#8FB8FF'
-        foreach ($o in $optMissing) { Add-Line "o  $o" '#8FB8FF' }
-    }
+    if ($optMissing.Count -and $newOpt) { Add-Line "o  $($optMissing.Count) optional mod(s) are off or not installed. See the list on the right." '#8FB8FF' }
+    Build-ModList
     @{ optional = $optKey } | ConvertTo-Json | Set-Content $stateFile
     "$(Get-Date -f s) added: $($added -join ', ') | failed: $($failed -join ', ') | optional missing: $($optMissing -join ', ')" | Add-Content $logFile
     if ($failed.Count) { Say "Some files could not be downloaded. You may not be able to join." ; $ui.Fill.Background = '#A83232' }
@@ -215,13 +321,30 @@ if ($Install) {
         $new = @('OverrideCommands=true', $cmd)
         if ($at -ge 0) { $lines = $lines[0..$at] + $new + $(if ($at + 1 -lt $lines.Count) { $lines[($at + 1)..($lines.Count - 1)] } else { @() }) } else { $lines = @('[General]') + $new + $lines }
         Set-Content $cfg $lines -Encoding UTF8
+        try {
+            $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Dragons Pack Mods.lnk'
+            $sh = New-Object -ComObject WScript.Shell; $sc = $sh.CreateShortcut($lnk)
+            $sc.TargetPath = 'powershell.exe'
+            $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$dst`" -Manage `"$(Join-Path $i.FullName 'minecraft')`""
+            $sc.Description = 'Turn Dragons Pack client-side mods on or off'; $sc.Save()
+        } catch { }
         Add-Line "Installed in Prism instance: $($i.Name)" '#FFE066'
         Update-Instance (Join-Path $i.FullName 'minecraft') $true
         if ($script:closed) { exit 0 }
     }
     Add-Line ''
     Add-Line 'From now on this checks for pack updates every time you press Play.' '#E0E0E0'
+    Add-Line 'To turn client-side mods on or off later, open "Dragons Pack Mods" on your desktop.' '#E0E0E0'
     Finish 'DONE' 0
+    exit 0
+}
+
+# ---------------------------------------------------------------- manage mode (desktop shortcut)
+if ($Manage) {
+    if (-not $McDir) { $McDir = Join-Path $PSScriptRoot 'minecraft' }
+    $ui.Sub.Text = 'Client-side mods'
+    try { Update-Instance $McDir $true } catch { Say "Error: $($_.Exception.Message)" }
+    if (-not $script:closed) { Finish 'DONE' 0 }
     exit 0
 }
 
