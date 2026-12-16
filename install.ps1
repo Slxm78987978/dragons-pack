@@ -7,11 +7,10 @@ if (Get-Process prismlauncher -ErrorAction SilentlyContinue) {
 $roots = @("$env:APPDATA\PrismLauncher\instances", "$env:LOCALAPPDATA\PrismLauncher\instances", "$env:USERPROFILE\scoop\persist\prismlauncher\instances") | Where-Object { Test-Path $_ }
 $inst = foreach ($r in $roots) { Get-ChildItem $r -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'minecraft\mods\sethfixes-*.jar') } }
 if (-not $inst) { [System.Windows.Forms.MessageBox]::Show('Could not find the Dragons Pack in Prism. Import the pack zip first.', 'Dragons Pack updater') | Out-Null; return }
-$wc = New-Object Net.WebClient; $wc.Headers.Add('User-Agent', 'dragons-pack-updater')
 $cmd = 'PreLaunchCommand="powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$INST_DIR/dragons-updater.ps1\" \"$INST_MC_DIR\""'
 $done = @()
 foreach ($i in $inst) {
-    $wc.DownloadFile("$Base/dragons-updater.ps1", (Join-Path $i.FullName 'dragons-updater.ps1'))
+    Copy-Item (Join-Path $PSScriptRoot 'dragons-updater.ps1') (Join-Path $i.FullName 'dragons-updater.ps1') -Force
     $cfg = Join-Path $i.FullName 'instance.cfg'
     $lines = @(Get-Content $cfg)
     $lines = $lines | Where-Object { $_ -notmatch '^(PreLaunchCommand|OverrideCommands)=' }

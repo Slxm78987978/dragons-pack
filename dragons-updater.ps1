@@ -49,11 +49,6 @@ foreach ($m in $man.mods) {
         $added += $m.name
     } catch { $failed += "$($m.name) ($($_.Exception.Message))"; if (Test-Path $tmp) { Remove-Item $tmp -Force } }
 }
-# 3. A newer updater is fetched for next time.
-if ($man.updater_version -gt $UpdaterVersion) {
-    try { $wc.DownloadFile("$Base/dragons-updater.ps1", "$PSCommandPath.new"); Move-Item "$PSCommandPath.new" $PSCommandPath -Force } catch { }
-}
-
 Log "added: $($added -join ', ') | removed: $($removed -join ', ') | failed: $($failed -join ', ') | optional missing: $($optMissing -join ', ')"
 
 # Show a window only when something changed or the optional list is new.
