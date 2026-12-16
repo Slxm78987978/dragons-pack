@@ -10,7 +10,9 @@ if (-not $inst) { [System.Windows.Forms.MessageBox]::Show('Could not find the Dr
 $cmd = 'PreLaunchCommand="powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"$INST_DIR/dragons-updater.ps1\" \"$INST_MC_DIR\""'
 $done = @()
 foreach ($i in $inst) {
-    Copy-Item (Join-Path $PSScriptRoot 'dragons-updater.ps1') (Join-Path $i.FullName 'dragons-updater.ps1') -Force
+    $src = (Resolve-Path (Join-Path $PSScriptRoot 'dragons-updater.ps1')).Path
+    $dst = Join-Path $i.FullName 'dragons-updater.ps1'
+    if ((Test-Path $dst) -and ((Resolve-Path $dst).Path -eq $src)) { } else { Copy-Item $src $dst -Force }
     $cfg = Join-Path $i.FullName 'instance.cfg'
     $lines = @(Get-Content $cfg)
     $lines = $lines | Where-Object { $_ -notmatch '^(PreLaunchCommand|OverrideCommands)=' }
