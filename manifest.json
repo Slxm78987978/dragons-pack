@@ -1,5 +1,5 @@
 {
- "version": "2026-12-17",
+ "version": "2026-12-17b",
  "updater_version": 1,
  "mods": [
   {
@@ -733,10 +733,10 @@
   {
    "name": "sethfixes-1.1.0",
    "file": "sethfixes-1.1.0.jar",
-   "sha1": "b6979927084b4bb7d553a3fbd2e4709d89d5ac4a",
-   "size": 78815845,
+   "sha1": "69b2956c0bca7587dd6368835abf0e79d84643c2",
+   "size": 78816510,
    "required": true,
-   "url": "https://github.com/Slxm78987978/dragons-pack/releases/download/files/sethfixes-1.1.0-b6979927.jar"
+   "url": "https://github.com/Slxm78987978/dragons-pack/releases/download/files/sethfixes-1.1.0-69b2956c.jar"
   },
   {
    "name": "siegeweapons-1.20.1-0.2.5",
@@ -917,6 +917,7 @@
  ],
  "old": [
   "5cf075de05566ba781aec0283963b77b170cef5d",
-  "78eea4886c9ee140c6dab698d1b20fe8df1bc885"
+  "78eea4886c9ee140c6dab698d1b20fe8df1bc885",
+  "b6979927084b4bb7d553a3fbd2e4709d89d5ac4a"
  ]
 }
